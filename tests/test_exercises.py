@@ -1,19 +1,24 @@
 """
 Run with:  pytest tests/ -v
 
-Point pytest at either the `buggy/` or `solutions/` package by editing
-IMPORT_FROM below (or by installing one of them as `exercises`).
-By default this imports from `buggy`, so you should see failures —
+By default the tests import from `buggy/`, so you should see failures:
 your job is to fix the code in buggy/ until all tests pass.
+
+To check the reference solutions instead, set EXERCISES=solutions:
+
+    EXERCISES=solutions pytest tests/ -v          (macOS/Linux)
+    $env:EXERCISES="solutions"; pytest tests/ -v  (Windows PowerShell)
 """
-import sys
 import os
+import sys
+import threading
+
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "buggy"))
-# To check your fixed solutions instead, comment the line above and
-# uncomment the line below:
-# sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "solutions"))
+EXERCISES = os.environ.get("EXERCISES", "buggy")
+if EXERCISES not in ("buggy", "solutions"):
+    raise SystemExit(f"EXERCISES must be 'buggy' or 'solutions', got {EXERCISES!r}")
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", EXERCISES))
 
 from ex1_sum_range import sum_range
 from ex2_add_item import add_item
@@ -21,6 +26,31 @@ from ex3_is_valid_price import is_valid_price
 from ex4_factorial import factorial
 from ex5_word_count import word_count
 from ex6_binary_search import binary_search
+
+
+def call_with_timeout(fn, *args, timeout=2.0):
+    """Call fn(*args), failing the test instead of hanging forever.
+
+    Some buggy exercises loop forever on certain inputs (that is the bug).
+    Running them in a daemon thread lets the test report the hang and lets
+    the rest of the suite keep going.
+    """
+    outcome = {}
+
+    def target():
+        try:
+            outcome["value"] = fn(*args)
+        except BaseException as exc:  # re-raised in the test thread below
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=target, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        pytest.fail(f"{fn.__name__}{args!r} did not finish within {timeout}s (likely an infinite loop)")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["value"]
 
 
 class TestSumRange:
@@ -96,4 +126,4 @@ class TestBinarySearch:
         ],
     )
     def test_binary_search(self, arr, target, expected):
-        assert binary_search(arr, target) == expected
+        assert call_with_timeout(binary_search, arr, target) == expected
